@@ -1,11 +1,12 @@
 /**
  * What the OKR page of Zare (erp.eldix.et) shows one person. Used only by app/api/integrations/erp.
  *
- * Visibility is the app's own (lib/okr/visibility-scope.ts). Two things are stricter here: an item the person would see
+ * Visibility is the app's own (lib/okr/visibility-scope.ts) with `erpObjectiveWhere` below. Two things are stricter here: an item the person would see
  * redacted is left out, and other people's individual OKRs appear only when there is a reason (team, shared work, linked).
  * `team` comes from the ERP's org chart, because manager links are not kept in this app. It only decides under which
  * heading an OKR appears; it never makes a private one visible.
  */
+import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { resolveDefaultTimeframe } from '@/lib/okr/active-timeframe'
 import { isTimeframeEnded } from '@/lib/okr/period-close'
@@ -36,9 +37,40 @@ const TODO = {
 } as const
 const WORK_KINDS = ['INITIATIVE', 'MILESTONE', 'TASK', 'DEPENDENCY']
 
+/**
+ * Which objectives the person gets in the ERP (owner's decision, 2026-12-18). Executives and administrators: all. Everybody
+ * else: what the app's own rule gives them, but company objectives only with a reason, and whatever concerns them directly:
+ * they own or contribute to it, are responsible for a key result or a piece of work in it, or it is directly above or
+ * below an objective of theirs. Private ones stay redacted or left out as before.
+ */
+export function erpObjectiveWhere(ctx: ViewerContext): Prisma.ObjectiveWhereInput {
+  if (ctx.seesAll) return buildObjectiveVisibilityWhere(ctx)
+  const me = ctx.userId
+  const work = { kind: { in: WORK_KINDS }, archivedAt: null, status: { not: 'CANCELLED' }, OR: [{ assigneeId: me }, { members: { some: { userId: me } } }] }
+  return {
+    OR: [
+      { AND: [buildObjectiveVisibilityWhere(ctx), { level: { not: 'COMPANY' } }] },
+      { ownerId: me },
+      { contributors: { some: { userId: me } } },
+      { keyResults: { some: { status: 'ACTIVE', OR: [{ ownerId: me }, { todos: { some: work } }] } } },
+      { todos: { some: work } },
+      { childObjectives: { some: { ownerId: me, status: 'ACTIVE' } } },
+      { parentObjective: { ownerId: me, status: 'ACTIVE' } },
+    ],
+  }
+}
+
+const mayOpen = async (ctx: ViewerContext, id: string) =>
+  (await prisma.objective.count({ where: { AND: [erpObjectiveWhere(ctx), { id, status: 'ACTIVE' }] } })) > 0
+
+/** For comments on an objective: the same rule as for opening it. */
+export async function canOpenErpObjective(viewer: Viewer, id: string) {
+  return mayOpen(await loadViewerContext(viewer), id)
+}
+
 async function loadObjectives(ctx: ViewerContext, timeframeId: string) {
   return prisma.objective.findMany({
-    where: { AND: [buildObjectiveVisibilityWhere(ctx), { timeframeId, status: 'ACTIVE' }] },
+    where: { AND: [erpObjectiveWhere(ctx), { timeframeId, status: 'ACTIVE' }] },
     select: OBJECTIVE, orderBy: [{ level: 'asc' }, { createdAt: 'asc' }], take: 500,
   })
 }
@@ -191,7 +223,7 @@ export async function loadErpKeyResult(viewer: Viewer, id: string) {
   const ctx = await loadViewerContext(viewer)
   const o = { ...row.objective, keyResults: [] } as unknown as ObjectiveRow
   const objectiveVerdict = canViewObjectiveInMemory(ctx, o)
-  if (canViewKeyResultInMemory(ctx, row, objectiveVerdict).isRedacted) return null
+  if (canViewKeyResultInMemory(ctx, row, objectiveVerdict).isRedacted || !(await mayOpen(ctx, row.objectiveId))) return null
 
   const [checkIns, cards, talk] = await Promise.all([
     prisma.keyResultCheckIn.findMany({
@@ -231,10 +263,15 @@ export async function loadErpObjective(viewer: Viewer, id: string) {
   })
   if (!row || row.status !== 'ACTIVE') return null
   const ctx = await loadViewerContext(viewer)
-  if (canViewObjectiveInMemory(ctx, row).isRedacted) return null
+  if (canViewObjectiveInMemory(ctx, row).isRedacted || !(await mayOpen(ctx, id))) return null
+  const near = await prisma.objective.findMany({
+    where: { AND: [erpObjectiveWhere(ctx), { id: { in: [row.parentObjectiveId, ...row.childObjectives.map((c) => c.id)].filter((x): x is string => !!x) } }] },
+    select: { id: true },
+  })
+  const open = new Set(near.map((n) => n.id))
   const last = await lastCheckIns(row.keyResults.map((k) => k.id))
   const short = (o: { id: string; title: string; ownerId: string; isPrivate: boolean; progress: number; goalStatus: string; owner: { id: string; name: string; email: string } }) =>
-    (canViewObjectiveInMemory(ctx, o).isRedacted ? null
+    (!open.has(o.id) || canViewObjectiveInMemory(ctx, o).isRedacted ? null
       : { id: o.id, title: o.title, owner: person(o.owner), progress: Math.round(o.progress), status: o.goalStatus })
   return {
     ...objectiveDto(ctx, row, visibleKrs(ctx, row), last),

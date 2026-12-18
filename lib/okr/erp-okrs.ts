@@ -46,7 +46,8 @@ type ObjectiveRow = Awaited<ReturnType<typeof loadObjectives>>[number]
 type KrRow = ObjectiveRow['keyResults'][number]
 
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null)
-const person = (p: { id: string; name: string } | null) => (p ? { id: p.id, name: p.name } : null)
+// The e-mail goes to the ERP server only, which uses it to recognise the person's own team and does not pass it on.
+const person = (p: { id: string; name: string; email: string } | null) => (p ? { id: p.id, name: p.name, email: p.email.toLowerCase() } : null)
 const ended = (t: { endDate: Date } | null | undefined) => !!t && isTimeframeEnded(t.endDate)
 
 function editor(ctx: ViewerContext): OkrEditViewer {
@@ -231,7 +232,7 @@ export async function loadErpObjective(viewer: Viewer, id: string) {
   const ctx = await loadViewerContext(viewer)
   if (canViewObjectiveInMemory(ctx, row).isRedacted) return null
   const last = await lastCheckIns(row.keyResults.map((k) => k.id))
-  const short = (o: { id: string; title: string; ownerId: string; isPrivate: boolean; progress: number; goalStatus: string; owner: { id: string; name: string } }) =>
+  const short = (o: { id: string; title: string; ownerId: string; isPrivate: boolean; progress: number; goalStatus: string; owner: { id: string; name: string; email: string } }) =>
     (canViewObjectiveInMemory(ctx, o).isRedacted ? null
       : { id: o.id, title: o.title, owner: person(o.owner), progress: Math.round(o.progress), status: o.goalStatus })
   return {

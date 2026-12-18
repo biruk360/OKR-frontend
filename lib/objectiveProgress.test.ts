@@ -33,7 +33,7 @@ type Obj = {
 type Kr = { id: string; objectiveId: string; status: string; currentValue: number; targetValue: number; startValue: number; progress: number; weight: number; direction?: string }
 type Todo = { keyResultId: string; status: string; progressValue: number | null }
 
-function makeDb(objs: Partial<Obj>[], krs: Partial<Kr>[] = [], todos: Todo[] = []) {
+function makeDb(objs: Partial<Obj>[], krs: Partial<Kr>[] = [], todos: Todo[] = [], checkIns: string[] = []) {
   const objectives = new Map<string, Obj>()
   for (const o of objs) {
     objectives.set(o.id!, {
@@ -76,7 +76,15 @@ function makeDb(objs: Partial<Obj>[], krs: Partial<Kr>[] = [], todos: Todo[] = [
         Object.assign(keyResults.find((k) => k.id === where.id)!, data)
       },
     },
+    keyResultCheckIn: {
+      async count({ where }: any) {
+        return checkIns.filter((id) => id === where.keyResultId).length
+      },
+    },
     todo: {
+      async count({ where }: any) {
+        return todos.filter((t) => t.keyResultId === where.keyResultId && t.progressValue !== null).length
+      },
       async findMany({ where }: any) {
         return todos.filter((t) => t.keyResultId === where.keyResultId && t.status === where.status)
       },
@@ -312,6 +320,27 @@ test('recalcKrFromInitiatives: DECREASE subtracts contributions, clamped to [tar
   )
   assert.equal(await recalcKrFromInitiatives(over.db, 'k'), 0)
   assert.equal(over.keyResults[0].progress, 100)
+})
+
+test('recalcKrFromInitiatives: a checked-in value is never replaced', async () => {
+  const { db, keyResults } = makeDb(
+    [{ id: 'o' }],
+    [{ id: 'k', objectiveId: 'o', startValue: 0, targetValue: 100, currentValue: 70, progress: 70 }],
+    [{ keyResultId: 'k', status: 'COMPLETED', progressValue: 10 }],
+    ['k'],
+  )
+  assert.equal(await recalcKrFromInitiatives(db, 'k'), 70)
+  assert.deepEqual([keyResults[0].currentValue, keyResults[0].progress], [70, 70])
+})
+
+test('recalcKrFromInitiatives: initiatives without a value change nothing', async () => {
+  const { db, keyResults } = makeDb(
+    [{ id: 'o' }],
+    [{ id: 'k', objectiveId: 'o', startValue: 0, targetValue: 100, currentValue: 40, progress: 40 }],
+    [{ keyResultId: 'k', status: 'COMPLETED', progressValue: null }],
+  )
+  assert.equal(await recalcKrFromInitiatives(db, 'k'), 40)
+  assert.equal(keyResults[0].currentValue, 40)
 })
 
 // ── alignment graph helpers ─────────────────────────────────────────────────

@@ -7,6 +7,7 @@ import {
   recalcNodeAndAncestors,
   contributionPercents,
 } from '@/lib/objectiveProgress'
+import { loadViewerContext, redactKeyResultForViewer, redactObjectiveForViewer } from '@/lib/okr/visibility-scope'
 import {
   apiSuccess,
   apiBadRequest,
@@ -30,30 +31,37 @@ interface PatchBody {
 }
 
 /** GET — return current weights + computed contribution % for KRs and child objectives. */
-export const GET = withAuth<RouteIdParams>(async (_req, { params }) => {
+export const GET = withAuth<RouteIdParams>(async (_req, { session, params }) => {
   const { id } = await resolveParams(params)
   if (!id) return apiBadRequest('Invalid objective id')
 
   const objective = await prisma.objective.findUnique({ where: { id } })
-  if (!objective) return apiNotFound('Objective not found')
+  if (!objective || objective.status === 'DELETED') return apiNotFound('Objective not found')
 
   const keyResults = await prisma.keyResult.findMany({
     where: { objectiveId: id, status: 'ACTIVE' },
-    select: { id: true, title: true, weight: true, progress: true, confidence: true },
+    select: { id: true, title: true, weight: true, progress: true, confidence: true, ownerId: true, isPrivate: true },
     orderBy: { createdAt: 'asc' },
   })
   const childObjectives = await prisma.objective.findMany({
     where: { parentObjectiveId: id, status: 'ACTIVE' },
-    select: { id: true, title: true, weight: true, progress: true, goalStatus: true },
+    select: { id: true, title: true, weight: true, progress: true, goalStatus: true, ownerId: true, isPrivate: true },
     orderBy: { createdAt: 'asc' },
   })
 
   const krContrib = contributionPercents(keyResults)
   const objContrib = contributionPercents(childObjectives)
 
+  const ctx = await loadViewerContext({ id: session.user.id, role: session.user.role })
   return apiSuccess({
-    keyResults: keyResults.map((k) => ({ ...k, contribution: krContrib[k.id] ?? 0 })),
-    childObjectives: childObjectives.map((o) => ({ ...o, contribution: objContrib[o.id] ?? 0 })),
+    keyResults: keyResults.map((k) => ({
+      id: k.id, title: redactKeyResultForViewer(ctx, k, objective).title, weight: k.weight, progress: k.progress,
+      confidence: k.confidence, contribution: krContrib[k.id] ?? 0,
+    })),
+    childObjectives: childObjectives.map((o) => ({
+      id: o.id, title: redactObjectiveForViewer(ctx, o).title, weight: o.weight, progress: o.progress,
+      goalStatus: o.goalStatus, contribution: objContrib[o.id] ?? 0,
+    })),
   })
 })
 

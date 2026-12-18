@@ -142,7 +142,12 @@ async function storeObjectiveProgress(
  * the total is added to the KR's startValue to produce currentValue, which is then
  * clamped and used to recompute KR.progress %.
  *
- * Returns the new KR currentValue, or null if the KR no longer exists.
+ * The value is left alone when it has a better source (owner's decision, 2026-12-18):
+ *   - the KR has a check-in: the checked-in value wins;
+ *   - no initiative of the KR carries a progressValue: there is nothing to add up;
+ *   - the KR or its objective is closed and locked.
+ *
+ * Returns the KR's currentValue, or null if the KR no longer exists.
  */
 export async function recalcKrFromInitiatives(
   tx: DbLike,
@@ -157,9 +162,18 @@ export async function recalcKrFromInitiatives(
       targetValue: true,
       currentValue: true,
       direction: true,
+      isLocked: true,
+      objective: { select: { isLocked: true } },
     },
   })
   if (!kr) return null
+  if (kr.isLocked || kr.objective?.isLocked) return kr.currentValue
+
+  const [checkIns, contributing] = await Promise.all([
+    tx.keyResultCheckIn.count({ where: { keyResultId } }),
+    tx.todo.count({ where: { keyResultId, progressValue: { not: null } } }),
+  ])
+  if (checkIns > 0 || contributing === 0) return kr.currentValue
 
   const initiatives = await tx.todo.findMany({
     where: { keyResultId, status: 'COMPLETED' },

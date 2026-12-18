@@ -6,6 +6,7 @@ import {
   type UserRole,
 } from '@/lib/permissions'
 import { resolveParams, type RouteIdParams } from '@/lib/resolve-route-params'
+import { canReadTodo } from '@/lib/todos/access'
 import { keyResultLockResponse } from '@/lib/okr/lock-guard'
 import { recordActivity } from '@/lib/activity-log'
 import {
@@ -48,7 +49,9 @@ export const GET = withAuth<RouteIdParams>(async (_request, { session, params })
     orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
   })
 
-  return apiSuccess(todos)
+  // A card answers to its own read rule: private key results and invite-only boards.
+  const readable = await Promise.all(todos.map((t) => canReadTodo(session.user, t.id)))
+  return apiSuccess(todos.filter((_t, i) => readable[i]))
 })
 
 export const POST = withAuth<RouteIdParams>(async (request: NextRequest, { session, params }) => {

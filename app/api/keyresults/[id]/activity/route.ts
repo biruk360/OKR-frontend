@@ -22,6 +22,8 @@ export const GET = withAuth<RouteIdParams>(async (_request, { session, params })
 
   const visibility = await canViewKeyResult(session.user.role as any, session.user.id, keyResult)
   if (!visibility.canView) return apiForbidden('Access denied')
+  // History holds old titles, values and notes, which cannot be redacted one by one.
+  if (visibility.isRedacted) return apiSuccess({ logs: [], views: [] })
 
   const [logs, views] = await Promise.all([
     prisma.activityLog.findMany({

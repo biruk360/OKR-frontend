@@ -1,0 +1,106 @@
+/** Posts a comment: shared by the app's own route and the ERP interface. */
+import type { OkrHandlerContext } from '@/lib/okr/handler-context'
+import type { NextRequest } from 'next/server'
+import { prisma } from '@/lib/prisma'
+import { claimAttachments } from '@/lib/attachments/claim'
+import { resolveParams } from '@/lib/resolve-route-params'
+import { apiSuccess, apiBadRequest, apiNotFound } from '@/lib/api'
+import { recordActivity } from '@/lib/activity-log'
+import { canAccessOkrComments } from '@/lib/okr/comment-access'
+import { resolveMentions, fanOutCommentNotifications } from '@/lib/comments'
+import { emit } from '@/lib/notifications'
+import { broadcastObjectiveEvent } from '@/lib/pusher'
+import { OKR_REALTIME_EVENTS } from '@/lib/okr/realtime'
+
+export async function commentOnObjective(req: NextRequest, { session, params, source }: OkrHandlerContext) {
+  const { id } = await resolveParams(params)
+  if (!id) return apiBadRequest('Invalid id')
+  if (!(await canAccessOkrComments(session.user, 'OBJECTIVE', id))) return apiNotFound('Objective not found')
+
+  const body = await req.json().catch(() => ({})) as { content?: string; attachmentIds?: unknown }
+  const content = (body.content ?? '').trim()
+  if (!content) return apiBadRequest('Comment cannot be empty')
+
+  const objective = await prisma.objective.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      title: true,
+      ownerId: true,
+      isPrivate: true,
+      contributors: { select: { userId: true } },
+      keyResults: { select: { ownerId: true } },
+    },
+  })
+  if (!objective) return apiNotFound('Objective not found')
+
+  const comment = await prisma.comment.create({
+    data: {
+      content,
+      authorId: session.user.id,
+      objectiveId: id,
+    },
+    include: { author: { select: { id: true, name: true, avatar: true, email: true } } },
+  })
+
+  const mentionedIds = await resolveMentions(content)
+  const recipientIds = [
+    objective.ownerId,
+    ...objective.contributors.map((c) => c.userId),
+    ...objective.keyResults.map((k) => k.ownerId),
+    ...mentionedIds,
+  ]
+
+  await fanOutCommentNotifications({
+    commentId: comment.id,
+    content,
+    authorId: session.user.id,
+    authorName: session.user.name ?? 'Someone',
+    entityType: 'OBJECTIVE',
+    entityId: id,
+    entityTitle: objective.title,
+    recipientIds,
+  })
+
+  await recordActivity({
+    entityType: 'OBJECTIVE',
+    objectiveId: id,
+    action: 'COMMENTED',
+    actorId: session.user.id,
+    metadata: { commentId: comment.id, mentionCount: mentionedIds.length, ...(source && { source }) },
+  })
+
+  const snippet = content.slice(0, 140)
+  if (mentionedIds.length > 0) {
+    await emit('USER_MENTIONED', {
+      actorId: session.user.id,
+      entityType: 'OBJECTIVE', entityId: id, entityTitle: objective.title,
+      isPrivate: objective.isPrivate,
+      explicitRecipients: mentionedIds,
+      data: { actorName: session.user.name, snippet, deepLink: `/dashboard/objectives/${id}` },
+    })
+  }
+  await emit('COMMENT_ON_OWNED_ENTITY', {
+    actorId: session.user.id,
+    entityType: 'OBJECTIVE', entityId: id, entityTitle: objective.title,
+      isPrivate: objective.isPrivate,
+    data: {
+      actorName: session.user.name, snippet,
+      ownedEntityType: 'OBJECTIVE', ownedEntityId: id,
+      deepLink: `/dashboard/objectives/${id}`,
+    },
+  })
+
+  // Staged uploads are claimed only now, scoped to this uploader and entity,
+  // so a caller cannot attach someone else's file to their comment.
+  const attachments = await claimAttachments({
+    ids: Array.isArray(body.attachmentIds) ? (body.attachmentIds as unknown[]).filter((x): x is string => typeof x === 'string') : [],
+    commentType: 'OKR',
+    commentId: comment.id,
+    entityId: id,
+    uploaderId: session.user.id,
+  })
+
+  broadcastObjectiveEvent(id, OKR_REALTIME_EVENTS.COMMENT_ADDED, session.user.id)
+  return apiSuccess({ ...comment, attachments }, { message: 'Comment added.' })
+}

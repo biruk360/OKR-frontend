@@ -12,6 +12,7 @@ import {
 } from '@/lib/permissions'
 import { recalcNodeAndAncestors, wouldCreateAlignmentCycle } from '@/lib/objectiveProgress'
 import { resolveParams, type RouteIdParams } from '@/lib/resolve-route-params'
+import { loadViewerContext, redactObjectiveForViewer } from '@/lib/okr/visibility-scope'
 import { objectiveLockResponse } from '@/lib/okr/lock-guard'
 import { recordActivity, recordUpdateIfChanged } from '@/lib/activity-log'
 import { normalizeCadence } from '@/lib/check-in-cadence'
@@ -36,7 +37,7 @@ export const GET = withAuth<RouteIdParams>(async (_request, { session, params })
       owner: { select: { id: true, name: true, avatar: true } },
       timeframe: true,
       department: { select: { id: true, name: true } },
-      parentObjective: { select: { id: true, title: true, goalStatus: true, progress: true } },
+      parentObjective: { select: { id: true, title: true, goalStatus: true, progress: true, ownerId: true, isPrivate: true } },
       contributors: {
         include: {
           user: { select: { id: true, name: true, avatar: true, email: true } },
@@ -128,6 +129,14 @@ export const GET = withAuth<RouteIdParams>(async (_request, { session, params })
       )
     }
   }
+
+  // The objectives above and below have their own privacy.
+  const ctx = await loadViewerContext({ id: session.user.id, role: session.user.role })
+  processedObjective = {
+    ...processedObjective,
+    parentObjective: objective.parentObjective && redactObjectiveForViewer(ctx, objective.parentObjective),
+    childObjectives: objective.childObjectives.map((o) => redactObjectiveForViewer(ctx, o)),
+  } as any
 
   const filtered = await filterFieldsByPermLevel(
     processedObjective as unknown as Record<string, unknown>,

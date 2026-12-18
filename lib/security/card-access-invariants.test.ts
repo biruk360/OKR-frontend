@@ -110,9 +110,9 @@ test('CPM-3: checklist GET handlers apply the card read rule', () => {
 })
 
 test('CPM-3: PATCH /api/todos/[id] uses the extracted rule, not an inline copy', () => {
-  const src = read('app/api/todos/[id]/route.ts')
-  const patch = handlers(src).PATCH
-  assert.ok(patch, 'expected a PATCH handler')
+  // The handler lives in lib/, shared with the ERP interface.
+  assert.match(handlers(read('app/api/todos/[id]/route.ts')).PATCH, /withAuth<RouteIdParams>\(updateCard\)/)
+  const patch = read('lib/todos/update-card.ts')
   assert.match(patch, /canWriteTodo\(/)
   assert.doesNotMatch(patch, /resolveDocTypePermission\(/, 'the write rule must live in lib/todos/access.ts only')
 })

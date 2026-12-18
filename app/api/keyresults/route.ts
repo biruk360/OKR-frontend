@@ -18,6 +18,7 @@ import {
   withAuth,
 } from '@/lib/api'
 import { buildScopeFilter } from '@/lib/apply-scope'
+import { buildKeyResultVisibilityWhere, loadViewerContext, redactObjectiveForViewer } from '@/lib/okr/visibility-scope'
 
 export const GET = withAuth(async (request: NextRequest, { session }) => {
   const { searchParams } = new URL(request.url)
@@ -28,11 +29,9 @@ export const GET = withAuth(async (request: NextRequest, { session }) => {
   const page = parseInt(searchParams.get('page') || '1')
   const limit = parseInt(searchParams.get('limit') || '50')
 
-  const where: any = { status: 'ACTIVE' }
-
-  if (session.user.role === 'EMPLOYEE') {
-    where.OR = [{ ownerId: session.user.id }, { isPrivate: false }]
-  }
+  // Only key results the person sees in full: the list has no redacted form.
+  const ctx = await loadViewerContext({ id: session.user.id, role: session.user.role })
+  const where: any = { status: 'ACTIVE', AND: [buildKeyResultVisibilityWhere(ctx, { includeRedacted: false })] }
 
   if (confidence) {
     const confidenceValues = confidence.split(',')
@@ -46,10 +45,12 @@ export const GET = withAuth(async (request: NextRequest, { session }) => {
 
   const scopeFilter = await buildScopeFilter(session.user.id, 'key_result')
 
+  if (scopeFilter) where.AND.push(scopeFilter)
+
   const skip = (page - 1) * limit
   const [keyResults, total] = await Promise.all([
     prisma.keyResult.findMany({
-      where: { ...where, ...(scopeFilter ?? {}) },
+      where,
       skip,
       take: limit,
       orderBy: { createdAt: 'desc' },
@@ -78,6 +79,8 @@ export const GET = withAuth(async (request: NextRequest, { session }) => {
             id: true,
             title: true,
             level: true,
+            ownerId: true,
+            isPrivate: true,
             progress: true,
             confidence: true,
             timeframeId: true,
@@ -87,10 +90,10 @@ export const GET = withAuth(async (request: NextRequest, { session }) => {
         _count: { select: { todos: true, kpis: { where: { status: 'ACTIVE' } } } },
       },
     }),
-    prisma.keyResult.count({ where: { ...where, ...(scopeFilter ?? {}) } }),
+    prisma.keyResult.count({ where }),
   ])
 
-  return apiPaginated(keyResults, { total, page, limit })
+  return apiPaginated(keyResults.map((k) => ({ ...k, objective: redactObjectiveForViewer(ctx, k.objective) })), { total, page, limit })
 })
 
 export const POST = withAuth(async (request: NextRequest, { session }) => {

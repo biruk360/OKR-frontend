@@ -2,6 +2,16 @@
 
 > **Purpose:** Log of all changes made by AI assistants. Every AI session that modifies code MUST append an entry here.
 
+### 2026-12-18 — Interface for the OKR page of Zare (ERP); private OKRs no longer leak; check-ins win over initiatives
+
+**Why:** the owner wants people to see and update their OKRs inside Zare (erp.eldix.et) with exactly their rights here. Requirements: `requirments/ZARE_OKR_REQUIREMENTS.md` in the ERP repository.
+
+- **ERP interface** `app/api/integrations/erp/**` (all POST): `okrs`, `key-results/[id]` (+ `check-ins`, `comments`, `initiatives`, `request-checkin`), `objectives/[id]` (+ `comments`), `todos/[id]/status`, `people`. Guard `lib/erp-auth.ts`: the ERP signs each request for one person (HMAC, two minutes, single use) with `ERP_OKR_KEY`; the person is an active user matched by e-mail, with the role stored here. Loader `lib/okr/erp-okrs.ts` uses `visibility-scope` and leaves redacted items out.
+- **Shared handlers:** check-in, comment, check-in request and card PATCH moved unchanged from their routes to `lib/okr/{check-in-handler,comment-key-result,comment-objective,request-check-in}.ts` and `lib/todos/update-card.ts`; the routes are wrappers. Changes from Zare carry `metadata.source = 'zare'` in the activity log. `lib/okr/edit-scope.ts` holds the in-memory edit rules (re-exported by `okr-profile-utils`).
+- **Check-ins win** (owner's decision): `recalcKrFromInitiatives` no longer replaces the value of a key result that has a check-in, has no initiative with a `progressValue`, or is locked.
+- **Privacy repair:** `GET` objective, its `children`, `weights` and `activity`, the key-result list, and a key result's `activity` and `todos` showed titles or details of private OKRs to people who may only see that they exist. `POST`/`DELETE` objective labels now need the edit right.
+- **Tests:** `lib/security/erp-auth.test.ts`, two cases in `lib/objectiveProgress.test.ts`, source guards follow the moved handlers; suites security, core, okr, todos, notifications, integrations and sprints pass; 49 checks against a local PostgreSQL with six users. No schema change.
+
 ### 2026-11-09 — Super Admin company stamp on letters
 
 **Why:** Official letters need an optional Eldix company stamp on the signature block, and only Super Admin (role `ADMIN`) may attach it.

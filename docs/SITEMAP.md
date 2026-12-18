@@ -454,6 +454,7 @@ All `/api/package/*`, `/api/dependencies/*` and `/api/decisions/*` routes are `w
 | POST | `/api/cron/weekly-digest` | Weekly email digest |
 | GET/POST | `/api/cron/odoo-sales-sync[?dryRun=1]` | **New 2026-10-16.** Odoo sales sync (Bearer CRON_SECRET, 03:30 UTC): Odoo CRM → `source=ODOO` KPI readings, then POST the target payload to Odoo. 503 `ODOO_NOT_CONFIGURED` when Odoo env is unset |
 | GET | `/api/integrations/odoo/sales-targets` | **New 2026-10-16.** Read-only `okr-sales-targets/v1` payload (no secret) + `generatedAt`; `withIntegrationKey` (`x-integration-key` header, 503 when `INTEGRATION_API_KEY` unset) |
+| POST | `/api/integrations/erp/**` | **New 2026-12-18.** OKR page of Zare: `okrs`, `key-results/[id]`, `…/check-ins`, `…/comments`, `…/initiatives`, `…/request-checkin`, `objectives/[id]`, `…/comments`, `todos/[id]/status`, `people`; `withErpUser` / `withErpSystem` (signed per person, 503 when `ERP_OKR_KEY` unset) |
 | GET/POST | `/api/cron/package-daily[?dryRun=1]` | **New 2026-10-11.** Operating package daily job (Bearer CRON_SECRET, 02:00 UTC): KPI-3 auto-fill, KPI_READING_DUE, DEPENDENCY_DUE_SOON / DEPENDENCY_LATE, DEV_ITEM_DUE, KR_CHECKPOINT_DUE, archive APPROVED packages of ended timeframes |
 | GET/POST | `/api/cron/todo-recurrence` | Generates the next occurrence of each recurring card (DTE-5). Daily. |
 | GET/POST | `/api/cron/automations-prune` | AI Automations retention sweep. Nightly. |

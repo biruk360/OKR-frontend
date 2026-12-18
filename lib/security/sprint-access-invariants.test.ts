@@ -60,7 +60,7 @@ test('every sprint list applies sprintVisibilityWhere', () => {
 test('being put on a sprint card invites: every such write path calls inviteToSprint', () => {
   const paths: [string, string | null][] = [
     ['app/api/todos/route.ts', 'POST'],
-    ['app/api/todos/[id]/route.ts', 'PATCH'],
+    ['lib/todos/update-card.ts', null], // PATCH /api/todos/[id]
     ['app/api/todos/[id]/members/route.ts', 'POST'],
     ['app/api/todos/[id]/duplicate/route.ts', 'POST'],
     ['app/api/sprints/ai/[planId]/accept/route.ts', 'POST'],
@@ -100,7 +100,7 @@ test('nothing removes a sprint participant automatically', () => {
 })
 
 test('a card can only be put on a board its creator/mover can view', () => {
-  const patch = handlers(read('app/api/todos/[id]/route.ts')).PATCH
+  const patch = read('lib/todos/update-card.ts') // PATCH /api/todos/[id]
   const view = patch.indexOf('canViewSprint(')
   assert.ok(view > 0 && view < patch.indexOf('prisma.$transaction('), 'PATCH must check the target sprint before writing')
   const post = handlers(read('app/api/todos/route.ts')).POST

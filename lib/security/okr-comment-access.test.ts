@@ -7,18 +7,19 @@ import { join } from 'node:path'
 // full-view gate, or comments on private objectives/KRs leak to any signed-in user.
 const ROOT = join(__dirname, '..', '..')
 const ROUTES = [
-  ['app/api/objectives/[id]/comments/route.ts', "'OBJECTIVE'"],
-  ['app/api/keyresults/[id]/comments/route.ts', "'KEY_RESULT'"],
+  ['app/api/objectives/[id]/comments/route.ts', "'OBJECTIVE'", 'commentOnObjective', 'lib/okr/comment-objective.ts'],
+  ['app/api/keyresults/[id]/comments/route.ts', "'KEY_RESULT'", 'commentOnKeyResult', 'lib/okr/comment-key-result.ts'],
 ] as const
 
-for (const [file, entity] of ROUTES) {
+for (const [file, entity, posts, postFile] of ROUTES) {
   test(`${file}: GET and POST both gate on canAccessOkrComments`, () => {
     const src = readFileSync(join(ROOT, file), 'utf8')
-    for (const method of ['GET', 'POST']) {
-      const start = src.indexOf(`export const ${method} =`)
-      assert.ok(start >= 0, `${method} handler missing`)
-      const next = src.indexOf('export const ', start + 1)
-      const body = src.slice(start, next === -1 ? undefined : next)
+    // POST lives in lib/, shared with the ERP interface.
+    assert.match(src, new RegExp(`export const POST = withAuth<RouteIdParams>\\(${posts}\\)`))
+    const post = readFileSync(join(ROOT, postFile), 'utf8')
+    const get = src.slice(src.indexOf('export const GET ='), src.indexOf('export const POST ='))
+    for (const [method, body] of [['GET', get], ['POST', post.slice(post.indexOf(`export async function ${posts}`))]]) {
+      assert.ok(body.length > 100, `${method} handler missing`)
       assert.match(body, new RegExp(`canAccessOkrComments\\(session\\.user, ${entity}, id\\)`), `${method} must call the gate`)
       assert.ok(
         body.indexOf('canAccessOkrComments(') < body.indexOf('prisma.comment.'),

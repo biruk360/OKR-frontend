@@ -1,10 +1,12 @@
 import { NextRequest } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { resolveParams, type RouteIdParams } from '@/lib/resolve-route-params'
+import { canEditObjective, type UserRole } from '@/lib/permissions'
 import { objectiveLockResponse } from '@/lib/okr/lock-guard'
 import {
   apiSuccess,
   apiBadRequest,
+  apiForbidden,
   apiNotFound,
   apiConflict,
   withAuth,
@@ -23,6 +25,9 @@ export const POST = withAuth<RouteIdParams>(async (request: NextRequest, { sessi
 
   const objective = await prisma.objective.findUnique({ where: { id: objectiveId } })
   if (!objective) return apiNotFound('Objective not found')
+  if (!(await canEditObjective(session.user.role as UserRole, session.user.id, objective))) {
+    return apiForbidden('Insufficient permissions to change labels')
+  }
 
   const locked = await objectiveLockResponse(objectiveId)
   if (locked) return locked
@@ -59,6 +64,12 @@ export const DELETE = withAuth<RouteIdParams>(async (request: NextRequest, { ses
   const { searchParams } = new URL(request.url)
   const labelId = searchParams.get('labelId')
   if (!labelId) return apiBadRequest('Label ID is required')
+
+  const objective = await prisma.objective.findUnique({ where: { id: objectiveId } })
+  if (!objective) return apiNotFound('Objective not found')
+  if (!(await canEditObjective(session.user.role as UserRole, session.user.id, objective))) {
+    return apiForbidden('Insufficient permissions to change labels')
+  }
 
   const locked = await objectiveLockResponse(objectiveId)
   if (locked) return locked

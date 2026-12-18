@@ -113,12 +113,13 @@ export async function loadErpOkrs(viewer: Viewer, opts: { timeframeId?: string; 
     .map((o) => objectiveDto(ctx, o, o.ownerId === me ? visibleKrs(ctx, o) : o.keyResults.filter((k) => k.ownerId === me), last))
     .sort((a, b) => Number(b.mine) - Number(a.mine))
 
-  // The same rule as "Needs a check-in" in this app, for the chosen period only.
+  // Late, or due by tomorrow; for the chosen period only.
   const own = base.timeframe?.ended ? [] : rows.flatMap((o) =>
     o.keyResults.filter((k) => k.ownerId === me && k.closureStatus === 'OPEN' && !k.isLocked && !o.isLocked).map((k) => ({ k, o })))
   const due = summarizeCheckInsDue(
     own.map(({ k }) => ({ id: k.id, checkInCadence: k.checkInCadence, createdAt: k.createdAt, lastCheckInAt: last.get(k.id) ?? null })),
     now,
+    1, // with the app's own seven days, a weekly key result would be due again right after its check-in
   ).items.map(({ id, state }) => ({ id, state }))
 
   // My work, also under other people's key results; titles of parents the person sees redacted are left out.
